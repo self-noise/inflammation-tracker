@@ -23,3 +23,6 @@ Data_Analysis_NoGit/
 
 # Local working notes — in-progress diagnostics, not part of the public release
 notes/
+
+# Local deploy tooling — holds this machine's hosting details, not part of the public release
+Deploy_NoGit/
