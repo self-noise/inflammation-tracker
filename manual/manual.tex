@@ -13,6 +13,8 @@
 \usepackage{fancyhdr}
 \usepackage{tabularx}
 \usepackage{array}
+\usepackage{textcomp}
+\usepackage{upquote}  % code blocks copy out of the PDF with plain ASCII quotes
 
 % ---------- Colours ----------
 \definecolor{codebg}{HTML}{F4F4F4}
@@ -39,6 +41,7 @@
   xleftmargin=4pt,
   xrightmargin=4pt,
   showstringspaces=false,
+  upquote=true,
   commentstyle=\color{codecomment},
   keywordstyle=\color{codekey}\bfseries,
   stringstyle=\color{codestr},
@@ -84,6 +87,11 @@
 \newcommand{\notebox}[1]{\callout{notebg}{Note}{#1}}
 \newcommand{\warnbox}[1]{\callout{warnbg}{Important}{#1}}
 
+% Straight single quote for inline code (a bare ' in \texttt prints curly).
+\newcommand{\sq}{\textquotesingle}
+% Placeholder the reader must replace with their own value.
+\newcommand{\ph}[1]{\textit{\color{red!70!black}#1}}
+
 % ---------- Title ----------
 \title{\vspace{-1.5cm}\textbf{Inflammation Tracker}\\[4pt]\Large Setup \& Security Manual\\[2pt]\normalsize Hostinger deployment}
 \author{}
@@ -94,793 +102,414 @@
 \thispagestyle{fancy}
 \vspace{-2.5em}
 
-{\small\color{gray}\hrule\vspace{4pt}A self-contained Progressive Web App for daily inflammation tracking, synced to your own Koofr account via WebDAV as one CSV file per entry. Hosted as static files on Hostinger; runs offline; installs to phone home screen.\vspace{4pt}\hrule}
+{\small\color{gray}\hrule\vspace{4pt}A self-contained Progressive Web App for daily inflammation tracking, synced to your own Koofr account via WebDAV as one CSV file per entry. Hosted as static files on Hostinger; runs offline; installs to a phone home screen.\vspace{4pt}\hrule}
 
 \vspace{1em}
 
 \tableofcontents
 
 % ============================================================
-\section{What you have}
+\section{Overview}
 % ============================================================
 
-The application is seven files. They are pure client-side: there is no server-side code, no database, no executable component. Hostinger only serves them as static files.
+The app is seven static files in the repository's \texttt{app/} folder. There is no server-side code and no database; the web host only serves the files.
 
 \begin{center}
 \small
-\begin{tabular}{lll}
-\textbf{File} & \textbf{Purpose} & \textbf{Permissions} \\ \hline
-\texttt{index.html}    & App shell, two views (entry, settings) & 644 \\
-\texttt{style.css}     & Mobile-first dark theme                 & 644 \\
-\texttt{app.js}        & Form logic, queue, view switching       & 644 \\
-\texttt{sync.js}       & WebDAV operations against Koofr         & 644 \\
-\texttt{sw.js}         & Service worker (network-first, offline fallback) & 644 \\
-\texttt{manifest.json} & PWA manifest (install metadata)         & 644 \\
-\texttt{icon.svg}      & App icon                                & 644 \\
+\begin{tabular}{ll}
+\textbf{File} & \textbf{Purpose} \\ \hline
+\texttt{index.html}    & App shell with two views (entry, settings) \\
+\texttt{style.css}     & Mobile-first dark theme \\
+\texttt{app.js}        & Form logic, offline queue, view switching \\
+\texttt{sync.js}       & WebDAV operations against Koofr \\
+\texttt{sw.js}         & Service worker (network-first, offline fallback) \\
+\texttt{manifest.json} & Install metadata \\
+\texttt{icon.svg}      & App icon \\
 \end{tabular}
 \end{center}
 
-You will additionally create two access-control files during setup:
-
-\begin{center}
-\small
-\begin{tabular}{lll}
-\texttt{.htaccess}  & Apache directives (HTTPS, headers, auth)  & 644 \\
-\texttt{.htpasswd}  & Hashed login credentials (kept outside web root) & 600 \\
-\end{tabular}
-\end{center}
-
-% ============================================================
-\section{Deployment overview}
-% ============================================================
-
-End state once setup is complete:
+Once set up:
 
 \begin{enumerate}[leftmargin=*,nosep]
-  \item The seven app files live in a folder on your Hostinger site, served over HTTPS.
-  \item The folder is protected by HTTP Basic auth, so the URL cannot be browsed without credentials.
-  \item Strong security headers (CSP, HSTS, frame protection) are applied by \texttt{.htaccess}.
-  \item On Android, the app is installed to the home screen and works offline.
-  \item Entries are saved locally first, then synced to Koofr as individual one-row CSV files written into a folder of your choosing. Each entry has its own file at a unique path, so writes can never overwrite earlier entries.
+  \item The files sit in a folder on your site, served over HTTPS and protected by a login (HTTP Basic auth).
+  \item A \texttt{.htaccess} file in that folder applies the login, security headers and caching rules.
+  \item Each saved entry is stored on the device first, then written to Koofr as its own one-row CSV file at a unique path, so a write can never overwrite an earlier entry.
+  \item Requests to Koofr pass through a small Cloudflare Worker, because Koofr does not accept direct calls from a browser.
 \end{enumerate}
 
-\notebox{Storing your own \emph{health data} on your own server is your responsibility. None of the following bypasses ordinary best practice: keep your hosting account 2FA-protected, keep your laptop and phone disk-encrypted with strong unlock credentials, and treat the Koofr app password the same way you treat any other credential.}
+\notebox{This is your own health data on your own accounts. Keep two-factor authentication on the hosting, Cloudflare and Koofr accounts, and keep your devices encrypted with a strong unlock.}
 
-\notebox{\textbf{Adapting to other hosts.} Hostinger is used here as a worked example because it has cheap shared hosting with Apache, HTTP Basic auth via hPanel, and \texttt{.htaccess} support. Only Steps 1--4 (location, upload, \texttt{.htaccess}, Basic auth) are Hostinger-specific. Steps 5--8 (Koofr app password, app settings, Cloudflare Worker, install on phone) are host-neutral. On a different host --- Netlify, Cloudflare Pages, GitHub Pages with a custom domain, a small VPS running Apache or Nginx, etc.\ --- substitute that host's equivalents: its file-upload mechanism, its way of forcing HTTPS, its way of setting response headers (or a CDN in front), and its way of gating the URL with a password (Basic auth, an OAuth proxy, or platform-native access control). The CSP value, the Worker code, and the Koofr side are identical regardless of host.}
+\notebox{\textbf{Other hosts.} Hostinger is the worked example. Steps 1--4 are host-specific; on another host substitute its way of uploading files, forcing HTTPS, setting response headers and password-protecting a URL. Steps 5--8 are the same everywhere.}
 
 % ============================================================
 \section{Prerequisites}
 % ============================================================
 
-\begin{itemize}[leftmargin=*]
-  \item Hostinger hosting plan with hPanel access (any plan with PHP/static hosting is fine; the app does not require PHP).
-  \item A domain or subdomain attached to your hosting (the app will live at e.g.\ \url{https://yourdomain.example/inflam-XXXX/}).
-  \item A Koofr account.
-  \item A modern browser on your laptop (Chrome, Edge, Firefox, or Safari) and an Android phone with Chrome.
+\begin{itemize}[leftmargin=*,nosep]
+  \item A Hostinger plan with hPanel access and a domain attached. SSH access (Premium plans and above) makes Steps 2 and 4 easier but is not essential.
+  \item A Koofr account and a free Cloudflare account.
+  \item A desktop browser, and an Android phone with a Chromium-based browser (Chrome, Brave, Edge).
 \end{itemize}
 
 % ============================================================
-\section{Step 1 --- Choose a deployment location}
+\section{Step 1 --- Choose a location}
 % ============================================================
 
-You have two reasonable options on Hostinger:
+Put the app in a subfolder of your site, e.g.\ \texttt{public\_html/inflam-7f3a92/}, reached at \url{https://yourdomain.example/inflam-7f3a92/}. A dedicated subdomain works equally well.
 
-\subsection*{Option A: Subfolder of an existing site}
-Place the files at \texttt{public\_html/inflam-XXXX/} where \texttt{XXXX} is a random suffix you choose. Accessed as \url{https://yourdomain.example/inflam-XXXX/}. Simplest; uses your existing SSL certificate.
-
-\subsection*{Option B: Dedicated subdomain}
-Create a subdomain in hPanel (e.g. \texttt{health.yourdomain.example}) and place the files in its document root. Slightly cleaner separation; Hostinger will issue a separate Let's Encrypt certificate automatically.
-
-\notebox{Either is fine. The remainder of this manual assumes Option A with the folder name \texttt{inflam-XXXX}. Substitute your actual path as needed.}
-
-\warnbox{Choose a non-obvious folder name. Avoid \texttt{inflam}, \texttt{health}, \texttt{tracker} as guessable; use something like \texttt{inflam-7f3a92} or any random suffix. The HTTP Basic auth in Step 4 is the real lock, but an unguessable URL is a useful second layer.}
+Pick a folder name that is not guessable. The login in Step 4 is the real lock; an obscure URL is a useful second layer. The rest of this manual writes the folder as \texttt{inflam-XXXX}.
 
 % ============================================================
 \section{Step 2 --- Upload the files}
 % ============================================================
 
-Two ways on Hostinger; pick whichever you find easier.
+\subsection*{With hPanel's File Manager}
 
-\subsection{Method A: hPanel File Manager (browser, no setup)}
-
-\begin{enumerate}[leftmargin=*]
-  \item Log in to Hostinger $\rightarrow$ \textbf{Hosting} $\rightarrow$ \textbf{Manage} on your site $\rightarrow$ \textbf{File Manager}.
-  \item Navigate into \texttt{public\_html}.
-  \item Create a new folder, e.g. \texttt{inflam-7f3a92}.
-  \item Open the folder and use \textbf{Upload Files} to upload all seven app files.
-  \item After upload, right-click each file $\rightarrow$ \textbf{Permissions} and confirm \textbf{644}.
-  \item Right-click the folder $\rightarrow$ \textbf{Permissions} and confirm \textbf{755}.
+\begin{enumerate}[leftmargin=*,nosep]
+  \item hPanel $\rightarrow$ \textbf{Websites} $\rightarrow$ \textbf{Manage} $\rightarrow$ \textbf{File Manager}; open \texttt{public\_html}.
+  \item Create the folder and upload the seven files from \texttt{app/} into it.
+  \item Confirm permissions: \textbf{644} on each file, \textbf{755} on the folder.
 \end{enumerate}
 
-\subsection{Method B: SFTP from your laptop (faster for repeat uploads)}
+\subsection*{With SSH}
 
-In hPanel, go to \textbf{Hosting} $\rightarrow$ \textbf{Advanced} $\rightarrow$ \textbf{SSH Access} (or \textbf{FTP Accounts}) and note the host, port, username, and password.
-
-From a terminal on macOS:
+Enable SSH under hPanel $\rightarrow$ \textbf{Advanced} $\rightarrow$ \textbf{SSH Access} and note the IP, port and username. From the repository folder on your computer:
 
 \begin{lstlisting}[language=shell]
-# Copy the seven files (from the project directory)
-sftp -P 65002 u12345@yourhost.hostinger.com
-# Once connected:
-cd public_html
-mkdir inflam-7f3a92
-cd inflam-7f3a92
-put index.html
-put style.css
-put app.js
-put sync.js
-put sw.js
-put manifest.json
-put icon.svg
-bye
+ssh -p 65002 u12345@<ip-address> "mkdir -p public_html/inflam-XXXX"
+scp -P 65002 app/* u12345@<ip-address>:public_html/inflam-XXXX/
+ssh -p 65002 u12345@<ip-address> "chmod 755 public_html/inflam-XXXX && chmod 644 public_html/inflam-XXXX/*"
 \end{lstlisting}
 
-Then set permissions in one shot via SSH (if available on your plan):
+The \texttt{chmod} matters: files uploaded with owner-only permissions cannot be read by the web server and return a 403.
 
-\begin{lstlisting}[language=shell]
-ssh -p 65002 u12345@yourhost.hostinger.com
-cd public_html/inflam-7f3a92
-chmod 755 .
-chmod 644 *.html *.css *.js *.json *.svg
-\end{lstlisting}
+\subsection*{Check it loads}
 
-\subsection{Quick check: it loads}
-
-Open \url{https://yourdomain.example/inflam-7f3a92/} in a desktop browser. You should see the entry form: four severity buttons (1--4), a location checkbox grid, two notes fields, and a Medication fieldset with two tickboxes (methotrexate, naproxen). If you get a 403 or a directory listing, recheck folder permissions and the presence of \texttt{index.html}.
+Open the URL in a desktop browser. You should see the entry form. A 403 or a directory listing means the permissions or the upload need rechecking.
 
 % ============================================================
-\section{Step 3 --- Apply security headers and force HTTPS}
+\section{Step 3 --- Add the \texttt{.htaccess}}
 % ============================================================
 
-Hostinger normally enables HTTPS automatically via Let's Encrypt. We still want an explicit redirect to defeat any accidental \texttt{http://} link, and we want a Content Security Policy to harden against script injection.
+One file controls HTTPS, the security headers, caching and the login. The repository provides it as \texttt{hosting/htaccess.example}. Copy that file into the app folder on the server, rename it to \texttt{.htaccess} (permissions 644), and change the two marked values.
 
-Create a file named \texttt{.htaccess} inside \texttt{inflam-7f3a92/} containing:
+\warnbox{Copy the file from the repository, not the text below from this PDF. Every quote in \texttt{.htaccess} must be a plain \texttt{\sq} or \texttt{"}. If curly quotes creep in, browsers silently ignore the entire Content-Security-Policy line: nothing looks wrong, but the protection is off.}
 
 \begin{lstlisting}[language=htaccess]
-# Force HTTPS
+# ---- Force HTTPS ----
 RewriteEngine On
 RewriteCond %{HTTPS} off
 RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
 
-# Disable directory listing
+# ---- No directory listing ----
 Options -Indexes
 
-# Security headers
+# ---- Security headers ----
 Header always set Strict-Transport-Security "max-age=63072000; includeSubDomains"
 Header always set X-Content-Type-Options "nosniff"
 Header always set X-Frame-Options "DENY"
 Header always set Referrer-Policy "no-referrer"
-Header always set Permissions-Policy "geolocation=(), microphone=(), camera=(), interest-cohort=()"
-Header always set Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; connect-src 'self' https://app.koofr.net; worker-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'"
+Header always set Permissions-Policy "geolocation=(), microphone=(), camera=()"
+# CHANGE: put your own Worker URL in connect-src.
+Header always set Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; connect-src 'self' https://app.koofr.net https://koofr-proxy.<your-account>.workers.dev; worker-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'"
 
-# Correct MIME types (Hostinger usually handles these, but explicit is safe)
+# ---- Caching ----
+<FilesMatch "\.(html|js|css|json|svg)$">
+  Header set Cache-Control "no-cache, must-revalidate"
+</FilesMatch>
+
+# ---- MIME types ----
 AddType application/manifest+json .json
 AddType image/svg+xml .svg
 AddType text/javascript .js
-\end{lstlisting}
 
-\warnbox{If you later deploy a Cloudflare Worker proxy (Section 7), you must add its origin to the \texttt{connect-src} directive, e.g.\ \texttt{connect-src 'self' https://app.koofr.net https://your-worker.workers.dev}. Otherwise the browser will block the sync request even before it leaves the page.}
-
-Set permissions: \texttt{644} on \texttt{.htaccess}.
-
-\subsection*{Verify the headers}
-
-From your laptop terminal:
-
-\begin{lstlisting}[language=shell]
-curl -I https://yourdomain.example/inflam-7f3a92/
-\end{lstlisting}
-
-You should see \texttt{Strict-Transport-Security}, \texttt{Content-Security-Policy}, \texttt{X-Frame-Options}, etc.\ in the response. If they are absent, your Hostinger plan may not allow \texttt{mod\_headers}; raise a support ticket --- it is unusual.
-
-% ============================================================
-\section{Step 4 --- Lock the URL with HTTP Basic auth}
-% ============================================================
-
-This is the most important security step. Until this is in place, anyone who learns the URL can load the app, read its source, and attempt entries against your Koofr.
-
-Hostinger offers a built-in flow for this. Recommended path:
-
-\subsection{Method A: hPanel built-in (easiest)}
-
-\begin{enumerate}[leftmargin=*]
-  \item In hPanel: \textbf{Advanced} $\rightarrow$ \textbf{Password Protect Directories}.
-  \item Select \texttt{public\_html/inflam-7f3a92}.
-  \item Set a username (e.g.\ your initials) and a strong password. Use a password manager.
-  \item Save.
-\end{enumerate}
-
-Hostinger writes a \texttt{.htaccess} (merged with yours) and a \texttt{.htpasswd} in a private location. Visiting the URL will now show a browser auth prompt.
-
-\notebox{If hPanel overwrites or conflicts with the \texttt{.htaccess} from Step 3, open the file in File Manager afterwards and confirm the security-headers block is still present. If it has been removed, paste it back in below the auth directives.}
-
-\subsection{Method B: Manual \texttt{.htpasswd} (if hPanel option absent)}
-
-If your plan doesn't expose the Password Protect feature, do it by hand.
-
-First, generate the password file. From your laptop:
-
-\begin{lstlisting}[language=shell]
-# Generate locally - replace yourname with whatever username you want
-htpasswd -Bc inflam.htpasswd yourname
-# (-B forces bcrypt; -c creates a new file)
-# Enter password twice when prompted
-cat inflam.htpasswd
-\end{lstlisting}
-
-Upload \texttt{inflam.htpasswd} to a location \textbf{outside} \texttt{public\_html} --- for example \texttt{/home/u12345/private/inflam.htpasswd}. (If your plan does not let you put files outside the web root, place it in \texttt{public\_html} and rely on the \texttt{.htaccess} below to block direct access.)
-
-Set its permission: \texttt{600}.
-
-Then append to \texttt{inflam-7f3a92/.htaccess}:
-
-\begin{lstlisting}[language=htaccess]
-# HTTP Basic auth
+# ---- Login (HTTP Basic auth) ----
+# CHANGE: absolute path to your password file (Step 4).
 AuthType Basic
-AuthName "Inflammation Tracker"
-AuthUserFile "/home/u12345/private/inflam.htpasswd"
+AuthName "Restricted Access"
+AuthUserFile /home/u12345/private/inflam.htpasswd
 Require valid-user
-
-# Defence in depth: refuse to serve the password file even if path leaks
-<FilesMatch "\.htpasswd$">
-  Require all denied
-</FilesMatch>
 \end{lstlisting}
 
-Substitute your actual absolute path. After saving, reload the URL --- you should now see a login prompt.
+What the less obvious parts do:
+
+\begin{itemize}[leftmargin=*,nosep]
+  \item \textbf{Content-Security-Policy} lets the page load scripts, styles and images only from your own site, and send data only to your site, Koofr and your Worker. You fill in the Worker URL after Step 6.
+  \item \textbf{Cache-Control: no-cache} makes a device check with the server before reusing a stored copy of the app's files. Without it, phones can keep running old code after you deploy a change.
+  \item \textbf{AuthUserFile} is an absolute path that includes your hosting account ID (\texttt{u12345}). If the host ever migrates your account and the ID changes, this line must be updated; until then every login is refused.
+\end{itemize}
+
+From this point the site refuses all logins until the password file exists (Step 4).
+
+% ============================================================
+\section{Step 4 --- Create the login}
+% ============================================================
+
+Until this is done, anyone who learns the URL could load the app.
+
+\subsection*{By hand over SSH (recommended)}
+
+Log in to the server, then create a password file outside the web folder. The second command asks for the new password twice, typed invisibly:
+
+\begin{lstlisting}[language=shell]
+mkdir -p ~/private && chmod 711 ~/private
+printf 'yourname:%s\n' "$(openssl passwd -6)" > ~/private/inflam.htpasswd
+chmod 644 ~/private/inflam.htpasswd
+\end{lstlisting}
+
+Replace \texttt{yourname} with the username you want, and use a long generated password stored in a password manager. Run \texttt{pwd} in \texttt{\textasciitilde/private} to get the absolute path for the \texttt{AuthUserFile} line in \texttt{.htaccess}.
+
+The file holds only a one-way hash, so the password cannot be read back from it; to change the password, run the \texttt{printf} line again.
+
+\subsection*{With hPanel (no SSH needed)}
+
+hPanel $\rightarrow$ \textbf{Advanced} $\rightarrow$ \textbf{Password Protect Directories}: select the folder, set a username and password, save. hPanel appends its own login block to \texttt{.htaccess} and stores the password file inside the web folder. Remove the login block from the template first so there is only one, and afterwards check the security headers are still present.
+
+\subsection*{Verify}
+
+From your computer. The first command should print \texttt{401}; the second asks for the password and should print \texttt{200}:
+
+\begin{lstlisting}[language=shell]
+curl -s -o /dev/null -w '%{http_code}\n' https://yourdomain.example/inflam-XXXX/
+curl -s -o /dev/null -w '%{http_code}\n' -u 'yourname' https://yourdomain.example/inflam-XXXX/
+\end{lstlisting}
+
+A \texttt{500} means \texttt{.htaccess} has a syntax error. A \texttt{401} with the right password usually means the \texttt{AuthUserFile} path is wrong. To confirm the security policy is active, open the site in a desktop browser and look at the developer console (F12): a message that a Content-Security-Policy directive \emph{contains invalid characters} means the quotes are wrong.
 
 % ============================================================
 \section{Step 5 --- Create a Koofr app password}
 % ============================================================
 
-Never use your main Koofr password in the app's settings tab. Generate a dedicated, revocable app password instead.
+Never put your main Koofr password into the app. Create a separate, revocable one:
 
-\begin{enumerate}[leftmargin=*]
-  \item Sign in to \url{https://app.koofr.net}.
-  \item Create a folder for the data, e.g. \texttt{/inflammation/}. Per-entry CSV files will be written here. (Optional --- the app will create the folder on first submit if missing.)
-  \item Go to \textbf{Account} $\rightarrow$ \textbf{Preferences} $\rightarrow$ \textbf{Password} $\rightarrow$ \textbf{Application-specific passwords}.
-  \item Click \textbf{Add new} and give it a descriptive name (e.g.\ ``inflam-pwa-phone'').
-  \item Copy the generated password \textbf{immediately} --- Koofr only shows it once.
+\begin{enumerate}[leftmargin=*,nosep]
+  \item Sign in at \url{https://app.koofr.net}.
+  \item \textbf{Account} $\rightarrow$ \textbf{Preferences} $\rightarrow$ \textbf{Password} $\rightarrow$ \textbf{Application-specific passwords}.
+  \item Add one with a descriptive name (e.g.\ ``inflam-phone'') and copy it immediately; Koofr shows it only once.
 \end{enumerate}
 
-\warnbox{Koofr app-specific passwords are \emph{account-wide}: they give the same access as your main password, just under a separately revocable credential. They cannot be limited to a single folder. If an app password leaks, treat it as if your whole Koofr were exposed: revoke it from the same page in Koofr settings, and the leaked credential becomes useless.}
+Create one per device, so a lost device means revoking only that one.
 
-What you still get from using an app password rather than your main one:
-\begin{itemize}[leftmargin=*,nosep]
-  \item Independent revocation without disturbing your main login.
-  \item Your main password (and its 2FA, if enabled) is never typed into this app or stored in any device's \texttt{localStorage}.
-  \item You can issue one app password per device (phone, laptop) so a lost device only forces revocation of that single credential.
-\end{itemize}
+\warnbox{Koofr app passwords are \emph{account-wide}. They cannot be limited to one folder, so a leaked one exposes your whole Koofr until you revoke it. What they give you is independent revocation, and keeping your main password (and its 2FA) out of the app.}
 
 % ============================================================
-\section{Step 6 --- First configuration in the app}
+\section{Step 6 --- Deploy the Cloudflare Worker}
 % ============================================================
 
-\begin{enumerate}[leftmargin=*]
-  \item Open \url{https://yourdomain.example/inflam-7f3a92/} on your laptop. Enter the HTTP Basic auth credentials from Step 4.
-  \item Tap the gear icon (top right) to open settings.
-  \item Fill in:
-  \begin{itemize}[nosep]
-    \item \textbf{Koofr email}: the email on your Koofr account.
-    \item \textbf{Koofr app password}: the one generated in Step 5.
-    \item \textbf{Log path on Koofr}: \texttt{/inflammation/log.csv} (or whatever you prefer). This field is interpreted as a \emph{template}: the directory part (\texttt{/inflammation/}) is where per-entry files are written, and the filename's base (\texttt{log}, without \texttt{.csv}) becomes the prefix on each per-entry filename, giving paths of the form \texttt{/inflammation/log\_\_<entry-date>\_\_<write-ms>.csv}. The file at the configured path itself is not written to --- a legacy single-file log can sit alongside the new files in the same folder.
-    \item \textbf{Proxy URL}: leave blank for now.
-  \end{itemize}
-  \item Click \textbf{Save settings}.
-  \item Click \textbf{Test connection}.
+Koofr's WebDAV service does not allow browsers to call it directly (it sends no CORS headers), so the app goes through a small relay that you run on Cloudflare's free tier.
+
+\begin{enumerate}[leftmargin=*,nosep]
+  \item Sign in at \url{https://dash.cloudflare.com} $\rightarrow$ \textbf{Workers \& Pages} $\rightarrow$ \textbf{Create application} $\rightarrow$ \textbf{Create Worker}. Name it e.g.\ \texttt{koofr-proxy} and click \textbf{Deploy}.
+  \item Click \textbf{Edit code}, delete the placeholder, paste the contents of \texttt{worker/worker.js} from the repository, and click \textbf{Save and Deploy}.
+  \item Copy the Worker's URL, of the form \texttt{https://koofr-proxy.\ph{<your-account>}.workers.dev} (no trailing slash).
+  \item Put that URL into the \texttt{connect-src} part of the Content-Security-Policy line in \texttt{.htaccess} on the server. If it is missing or mistyped, the browser blocks every sync request.
 \end{enumerate}
 
-\subsection*{If Test connection succeeds}
-You're done with setup. Go to Step 8.
-
-\subsection*{If Test connection fails with ``Network blocked... CORS''}
-This is expected for direct browser-to-Koofr requests in many cases. Proceed to Step 7 to deploy a proxy.
-
-\subsection*{If Test connection fails with ``Auth failed (401)''}
-Re-check the email and app password. Note Koofr may distinguish between your account email and a separate login name --- use whatever you log in to \url{app.koofr.net} with.
+The Worker stores nothing. It forwards each request to Koofr with the credentials the app sent, and adds the headers the browser needs.
 
 % ============================================================
-\section{Step 7 --- Set up the Cloudflare Worker proxy}
+\section{Step 7 --- Configure the app}
 % ============================================================
 
-If Step 6's \textbf{Test connection} failed with a CORS / ``Network blocked'' message, this step fixes it. Koofr's WebDAV does not allow browsers to call it directly. You will deploy a tiny relay on Cloudflare that sits between your app and Koofr; it is free, takes about 5 minutes, and you only do it once.
-
-You will need three things along the way. Open a notepad and keep these as you go:
+Open the site, log in, and tap \textbf{Settings}:
 
 \begin{center}
 \small
-\begin{tabular}{lp{0.55\linewidth}}
-\textbf{(A)} Your site's HTTPS origin & e.g.\ \texttt{https://yourdomain.example} \\
-\textbf{(B)} Worker URL & filled in at step 7.5 below \\
-\textbf{(C)} Whether you already have a Cloudflare account & sign-up takes 1 minute \\
-\end{tabular}
+\renewcommand{\arraystretch}{1.3}
+\begin{tabularx}{\linewidth}{l X}
+\textbf{Koofr email} & The email you sign in to Koofr with. \\
+\textbf{Koofr app password} & From Step 5. \\
+\textbf{Log path on Koofr} & e.g.\ \texttt{/inflammation/log.csv}. This is a template: entries are written into the folder part (\texttt{/inflammation/}) as \texttt{log\_\_<date>\_\_<ms>.csv}. No file is written at the path itself. \\
+\textbf{Proxy URL} & The Worker URL from Step 6. \\
+\end{tabularx}
 \end{center}
 
-\subsection*{Do these steps in order}
+Tap \textbf{Save settings}, then \textbf{Test connection}, then save a test entry and check a file appears on Koofr (delete it there afterwards).
 
-\textbf{7.1 Sign in to Cloudflare.}\\
-Go to \url{https://dash.cloudflare.com}. Create a free account if you don't have one. You do not need a domain registered with Cloudflare for this.
+\begin{itemize}[leftmargin=*,nosep]
+  \item \textbf{``Auth failed (401)''}: the Koofr email or app password is wrong or revoked.
+  \item \textbf{``Network blocked / CORS''}: the Proxy URL is wrong, or the Worker URL is missing from \texttt{connect-src} in \texttt{.htaccess}. The browser console (F12) names the blocked address.
+\end{itemize}
 
-\textbf{7.2 Open the Workers section.}\\
-In the left sidebar click \textbf{Workers \& Pages}. (If you don't see it, click the hamburger menu first.)
-
-\textbf{7.3 Create a new Worker.}\\
-Click \textbf{Create application} $\rightarrow$ \textbf{Create Worker}. Give it a name such as \texttt{koofr-proxy}. Click \textbf{Deploy} to accept the default placeholder. You will replace the code in the next step.
-
-\textbf{7.4 Edit the Worker code.}\\
-On the Worker's page click \textbf{Edit code} (top right). A code editor opens. Delete everything in it and paste this exactly:
-
-\begin{lstlisting}[language=shell]
-// Replace the line below with your site's HTTPS origin.
-const ALLOWED_ORIGIN = "https://yourdomain.example";
-
-export default {
-  async fetch(req) {
-    if (req.method === "OPTIONS") {
-      return new Response(null, { headers: corsHeaders() });
-    }
-    const url = new URL(req.url);
-    const target = "https://app.koofr.net/dav/Koofr" + url.pathname;
-    const init = {
-      method: req.method,
-      headers: req.headers,
-      body: ["GET", "HEAD"].includes(req.method) ? undefined : req.body,
-      redirect: "manual",
-    };
-    const upstream = await fetch(target, init);
-    const headers = new Headers(upstream.headers);
-    for (const [k, v] of Object.entries(corsHeaders())) headers.set(k, v);
-    return new Response(upstream.body, {
-      status: upstream.status,
-      statusText: upstream.statusText,
-      headers,
-    });
-  }
-};
-
-function corsHeaders() {
-  return {
-    "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
-    "Access-Control-Allow-Methods": "GET,PUT,POST,DELETE,PROPFIND,MKCOL,OPTIONS",
-    "Access-Control-Allow-Headers": "Authorization,Content-Type,Depth,If-Match,If-None-Match",
-    "Access-Control-Expose-Headers": "ETag",
-    "Access-Control-Max-Age": "86400",
-  };
-}
-\end{lstlisting}
-
-\warnbox{Change the \texttt{ALLOWED\_ORIGIN} value (line 2) to your actual site URL --- the one you put in (A) above. Use the exact scheme and domain, no trailing slash. If this doesn't match the site the request comes from, the browser will reject the response.}
-
-Click \textbf{Save and Deploy} (top right of the editor).
-
-\textbf{7.5 Copy the Worker's URL.}\\
-At the top of the Worker page, Cloudflare shows the public URL, looking like:
-\begin{quote}\texttt{https://koofr-proxy.\textit{\color{red!70!black}<your-account>}.workers.dev}\end{quote}
-Copy it. Write it down as \textbf{(B)} above. No trailing slash.
-
-\textbf{7.6 Put the Worker URL into the app's settings.}\\
-Open your hosted app in the browser. Open the gear (Settings) tab. In the \textbf{Proxy URL} field paste the Worker URL from (B). Click \textbf{Save settings}, then \textbf{Test connection}. It should now report \textbf{Connection OK}.
-
-\textbf{7.7 Update your \texttt{.htaccess} so the browser is allowed to talk to the Worker.}\\
-This is the easy-to-miss step. Without it, your browser's Content Security Policy will still block the request.
-
-Open the \texttt{.htaccess} file you created in Step 3 (using Hostinger File Manager $\rightarrow$ \texttt{public\_html/inflam-XXXX/}). Find the line that begins:
-\begin{lstlisting}[language=htaccess]
-Header always set Content-Security-Policy "...
-\end{lstlisting}
-Replace that one line with this (substituting your Worker URL):
-\begin{lstlisting}[language=htaccess]
-Header always set Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; connect-src 'self' https://app.koofr.net https://koofr-proxy.<your-account>.workers.dev; worker-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'"
-\end{lstlisting}
-
-Save the file.
-
-\textbf{7.8 Verify.}\\
-Reload the app in your browser (Ctrl/Cmd-Shift-R for a hard reload). Go to Settings, click \textbf{Test connection}. Then go back to the entry view and save a test entry. The CSV should appear in your Koofr at the path you configured.
-
-\notebox{If you still get a CORS error after 7.7, the most common cause is a typo in either the Worker URL or the CSP line. Open browser DevTools (F12) $\rightarrow$ Console tab and read the exact CSP violation message --- it will print which origin was blocked, which makes the mismatch obvious.}
+Settings are stored per browser, so repeat this on each device.
 
 % ============================================================
 \section{Step 8 --- Install on your phone}
 % ============================================================
 
-\subsection{Android (Chrome)}
-
-\begin{enumerate}[leftmargin=*]
-  \item Open the URL in Chrome and enter the HTTP Basic auth credentials.
-  \item Chrome should offer ``Install app'' or ``Add to home screen'' via the menu ($\vdots$).
-  \item Tap it; confirm. The icon appears on the home screen.
-  \item Launch it from the home screen. It runs full-screen without browser chrome.
-  \item Open settings inside the app and enter your Koofr email, app password, and (if used) Worker URL. These are stored in this device's browser storage only.
+\begin{enumerate}[leftmargin=*,nosep]
+  \item Open the URL in the phone's browser and log in.
+  \item Browser menu $\rightarrow$ \textbf{Add to Home screen} (or \textbf{Install app}).
+  \item Launch it from the home screen and enter the settings from Step 7.
 \end{enumerate}
 
-\notebox{Chrome on Android caches the HTTP Basic auth credentials for the session, but may prompt again after a long period. Save them in your phone's password manager.}
+The installed app shares its storage with the browser it was installed from. If that browser is set to clear data on exit, the settings and any unsynced entries are wiped each time, so turn that off for this site.
 
-\subsection{Desktop (any Chromium browser)}
-
-In the address bar, an install icon appears once the manifest and service worker are detected. Click to install as a standalone window.
-
-\subsection{iOS (Safari)}
-
-Safari's PWA support is more limited. ``Add to Home Screen'' from the share menu works for the icon, but offline support and the service worker may behave differently. Android Chrome is the recommended phone target.
+Desktop Chromium browsers offer an install icon in the address bar. On iOS, Safari's \emph{Add to Home Screen} works, but offline behaviour is less reliable; Android is the intended phone target.
 
 % ============================================================
-\section{Where your data is stored --- a quick reference}
+\section{Deploying a change}
 % ============================================================
+
+\begin{enumerate}[leftmargin=*,nosep]
+  \item Edit the files in \texttt{app/}.
+  \item For any visible change, bump \texttt{APP\_VERSION} in \texttt{app.js} and \texttt{CACHE\_VERSION} in \texttt{sw.js} to the same new value.
+  \item Upload the changed files as in Step 2 (and re-check permissions).
+  \item On each device: open the app, close it fully (on a phone, swipe it out of recent apps), and open it again. The first open after a deploy installs the update; the second runs it.
+  \item Check the last line of the Settings view: \texttt{App code vNN · service worker vNN} should show the new version twice.
+\end{enumerate}
+
+If the two numbers differ, or the old number persists, see Troubleshooting. The \texttt{.htaccess} is separate from the app files; change it only when the security policy, the Worker URL or the login needs to change.
+
+% ============================================================
+\section{Your data}
+% ============================================================
+
+\subsection{Where things are stored}
 
 \begin{center}
 \small
 \renewcommand{\arraystretch}{1.3}
-\begin{tabularx}{\linewidth}{l X l}
-\textbf{Data} & \textbf{Stored at} & \textbf{Synced?} \\ \hline
-App source files (HTML/CSS/JS) & Your Hostinger account & --- \\
-Koofr email + app password & \texttt{localStorage} on each device, separately & No \\
-Offline queue of unsynced entries & \texttt{localStorage} on each device, separately & No \\
-Cached app shell (for offline use) & Service worker cache on each device & No \\
-HTTP Basic auth credentials & Your password manager + browser keychain & No \\
-\textbf{Daily entries (the actual log)} & Folder of one-row CSV files on Koofr, one file per entry & Yes \\
+\begin{tabularx}{\linewidth}{l X}
+\textbf{What} & \textbf{Where} \\ \hline
+\textbf{The entries} & One CSV file per entry in your Koofr folder. This is the only authoritative copy. \\
+Koofr email and app password & The browser's \texttt{localStorage} on each device, unencrypted. \\
+Unsynced entries & \texttt{localStorage} on the device that created them, until sent. \\
+Cached app files & The service worker's cache on each device. \\
+App files, \texttt{.htaccess}, password file & Your hosting account. \\
+Site login & Your password manager. \\
 \end{tabularx}
 \end{center}
 
-Only the entries folder on Koofr is shared across devices. Everything else is per-device.
+Clearing a browser's site data removes that device's settings and any unsynced entries, but nothing on Koofr. The stored credentials are protected only by the device itself (its lock screen and disk encryption), which is why each device should have its own Koofr app password. To inspect them, use the browser's developer tools: \textbf{Application} (or \textbf{Storage}) $\rightarrow$ \textbf{Local Storage}; for an Android phone, connect it by USB and open \texttt{chrome://inspect} in a desktop Chromium browser.
 
-If you clear browsing data for your hosting origin, the app's settings and the unsynced queue on \emph{that device} will be lost --- but historical entries on Koofr are unaffected.
+\subsection{File format}
 
-% ============================================================
-\section{Maintenance and recovery}
-% ============================================================
-
-\subsection{Rotating the Koofr app password}
-On Koofr settings, revoke the old app-specific password and generate a new one. Update the app's settings tab on each device.
-
-\subsection{Resetting one device}
-Settings tab in the app, edit the fields, save. There is no other state to clear.
-
-\subsection{Losing a device}
-\begin{enumerate}[leftmargin=*,nosep]
-  \item Sign in to Koofr from another device $\rightarrow$ revoke the app password used by the lost device.
-  \item Optionally change your Hostinger Basic auth password to invalidate the cached credential.
-\end{enumerate}
-
-\subsection{Backing up the entries folder}
-The folder of per-entry CSV files \emph{is} your data. Koofr offers desktop sync clients that mirror it locally. Recommended: install a Koofr desktop client and let it sync the \texttt{/inflammation/} folder to a local directory included in your usual backups.
-
-\subsection{Inspecting the data}
-
-Each entry is its own CSV file consisting of a header row plus one data row, with a filename of the form \texttt{<prefix>\_\_<entry-date>\_\_<write-ms>.csv}, where \texttt{<prefix>} is the basename of the log path configured in Settings (e.g.\ \texttt{log} for \texttt{/inflammation/log.csv}). Including the header in every file is deliberate: each file is fully self-describing, so a file written under one schema version remains unambiguous to read even after later columns are added or removed. To work with the log as a whole, list the folder and load the files.
-
-In Python with pandas, each file's own header drives the parse:
-\begin{lstlisting}[language=shell]
-import glob, pandas as pd
-files = sorted(glob.glob("log__*.csv"))
-df = pd.concat([pd.read_csv(f) for f in files], ignore_index=True)
-\end{lstlisting}
-
-For a single combined CSV in a shell, keep the first file's header and skip headers on the rest:
-\begin{lstlisting}[language=shell]
-awk 'FNR==1 && NR!=1 {next} {print}' $(ls -1 log__*.csv | sort) > combined.csv
-\end{lstlisting}
-
-The schema of each row is:
+Each entry is a file named \texttt{<prefix>\_\_<entry-date>\_\_<write-ms>.csv} containing a header row and one data row. Every file carries its own header, so files written before a column existed remain unambiguous.
 
 \begin{center}
 \small
 \renewcommand{\arraystretch}{1.3}
 \begin{tabularx}{\linewidth}{l X}
 \textbf{Column} & \textbf{Meaning} \\ \hline
-\texttt{entry\_id}     & UUID v4 generated at submit time. Stable across retries; uniquely identifies the entry independent of filename. \\
-\texttt{write\_timestamp} & ISO 8601 with local timezone offset (e.g.\ \texttt{2026-05-18T15:30:22+01:00}). The moment the user tapped \emph{Save entry} on this device, not the moment the file reached Koofr. \\
-\texttt{date}          & The entry's \emph{subject} date, \texttt{YYYY-MM-DD}. User-editable on the form for retrospective entries. \\
-\texttt{time}          & The entry's \emph{subject} time, \texttt{HH:MM} (24h, local). Likewise user-editable. \\
-\texttt{score}         & Inflammation severity, integer 1--4. 1 = no symptoms, 2 = minor but noticeable, 3 = moderate, 4 = severe. \\
-\texttt{locations}     & Pipe-delimited list of affected sites (e.g.\ \texttt{left wrist|right knee}). Drawn from the ten fixed checkboxes \emph{plus} any free-text value the user entered into the ``Other:'' field on the entry form. Empty string if no locations were ticked. \\
-\texttt{dietary\_notes} & Free-text dietary note ($\leq$ 200 chars). \\
-\texttt{other\_notes}   & Free-text general note ($\leq$ 200 chars). \\
-\texttt{methotrexate}   & \texttt{0} if not taken in the past 24 hours, \texttt{1} if taken. \\
-\texttt{naproxen}       & \texttt{0} if not taken in the past 24 hours, \texttt{1} if taken. Added 2026-06-11; absent from files written before that date. \\
+\texttt{entry\_id}     & UUID generated when the entry was saved; stable across retries. \\
+\texttt{write\_timestamp} & ISO 8601 with timezone offset: when \emph{Save entry} was tapped, not when the file reached Koofr. \\
+\texttt{date}, \texttt{time} & The day and time the entry is \emph{about} (\texttt{YYYY-MM-DD}, \texttt{HH:MM}); editable for retrospective entries. \\
+\texttt{score}         & 1 = no symptoms, 2 = minor but noticeable, 3 = moderate, 4 = severe. \\
+\texttt{locations}     & Pipe-delimited list (e.g.\ \texttt{left wrist|right knee}): the fixed checkboxes plus any free-text ``Other'' value. \\
+\texttt{dietary\_notes}, \texttt{other\_notes} & Free text, up to 200 characters each. \\
+\texttt{methotrexate}, \texttt{naproxen} & \texttt{1} if taken in the past 24 hours, else \texttt{0}. \texttt{naproxen} was added on 2026-06-11. \\
 \end{tabularx}
 \end{center}
 
-Notes on parsing:
+To load the whole log in Python:
+
+\begin{lstlisting}[language=shell]
+import glob, pandas as pd
+files = sorted(glob.glob("log__*.csv"))
+df = pd.concat([pd.read_csv(f) for f in files], ignore_index=True)
+\end{lstlisting}
+
 \begin{itemize}[leftmargin=*,nosep]
-  \item Data fields are CSV-escaped (wrapped in double quotes; internal quotes doubled); the header line is plain unquoted column names. Excel, pandas and MATLAB handle the mix transparently.
-  \item Per-entry files include a header row, so \texttt{pd.read\_csv} / MATLAB's \texttt{readtable} pick up the column names automatically with no extra arguments. If you concatenate at the shell level, skip duplicate headers (one \texttt{awk} approach is shown above).
-  \item Locations are easiest to expand with \texttt{df["locations"].str.split("|").explode()} (pandas) or \texttt{strsplit(T.locations, '|')} (MATLAB).
-  \item The medication columns were added partway through the project: \texttt{methotrexate} first, then \texttt{naproxen} on 2026-06-11. Entries logged before each change are missing that column and will parse as \texttt{NaN} --- treat them as ``unknown'', not ``0''. In particular, do not \texttt{fillna(0)} a medication column before analysis: that would silently recode ``not recorded'' as ``not taken'' and bias any association you compute against the drug.
-  \item New columns are \emph{appended} to the end of the schema rather than inserted, so a positional reader (e.g.\ \texttt{awk -F, '\{print \$9\}'}) keeps working across the schema boundary for the columns that existed before it. Because every file carries its own header, name-based loaders (\texttt{pd.read\_csv}, \texttt{readtable}) align old and new files automatically.
-  \item \texttt{entry\_id} and \texttt{write\_timestamp} were added when the storage model switched from a single appended CSV to one file per entry. Rows imported from the older single-file log will be missing both --- treat them as \texttt{NaN}.
+  \item A column missing from older files loads as \texttt{NaN}. Treat that as \emph{not recorded}, never as \texttt{0}: filling a medication column with zeros would turn ``unknown'' into ``not taken''.
+  \item New columns are appended at the end, so positional readers keep working for older columns.
+  \item Entries are often written later than the day they describe; \texttt{write\_timestamp} minus \texttt{date} shows by how much.
 \end{itemize}
 
-\subsection{Updating the app}
-Edit the source files locally and re-upload via SFTP or File Manager. The service worker uses a \textbf{network-first} strategy for same-origin shell assets (with cache fallback for offline use), so each PWA load fetches the latest \texttt{index.html} / \texttt{app.js} / \texttt{sync.js} from the server whenever the network is reachable and you are authenticated. A \texttt{CACHE\_VERSION} bump in \texttt{sw.js} is therefore no longer mandatory for routine code changes; bump it only when (a) you change the \texttt{SHELL} array in \texttt{sw.js}, or (b) you want to force-evict every device's cache from a known-good baseline.
+\subsection{Backup}
+
+The Koofr folder is the data. Mirror it to a local folder that is included in your normal backups, for example with Koofr's desktop client.
+
+% ============================================================
+\section{Maintenance and recovery}
+% ============================================================
+
+\begin{itemize}[leftmargin=*,nosep]
+  \item \textbf{Lost device:} revoke that device's Koofr app password, and change the site password (Step 4).
+  \item \textbf{Rotating a Koofr app password:} revoke the old one in Koofr, create a new one, and update Settings on the device.
+  \item \textbf{Changing the site password:} re-run the \texttt{printf} line from Step 4. Each device asks for the new one once.
+  \item \textbf{Rebuilding from scratch:} you need this repository and the logins for the host, Cloudflare and Koofr. The entries on Koofr are untouched by a rebuild.
+\end{itemize}
 
 % ============================================================
 \section{Troubleshooting}
 % ============================================================
 
-\subsection*{The app loads but submit shows ``Network blocked... CORS''}
-You need the Cloudflare Worker proxy (Section 7) and the corresponding CSP update.
+\subsection*{A device shows an old version after a deploy}
+Check the version line in Settings. Then, in order:
+\begin{enumerate}[leftmargin=*,nosep]
+  \item Close the app fully and reopen it, twice. Putting it in the background is not enough.
+  \item Open the site in an ordinary browser tab. If it asks you to log in, do so: an expired site login stops the app fetching updates, and it keeps running its stored copy without saying why.
+  \item Confirm the \texttt{Cache-Control} block from Step 3 is in \texttt{.htaccess}.
+  \item As a last resort, clear the site's data in the browser. This also removes the settings and any unsynced entries, so sync first.
+\end{enumerate}
 
-\subsection*{Submit fails with ``Auth failed (401)''}
-The Koofr email or app password is wrong, or the app password has been revoked. Regenerate and re-save.
+\subsection*{The site login rejects the correct password}
+Check \texttt{AuthUserFile} in \texttt{.htaccess} points at a file that exists; the path includes the hosting account ID, which changes if the account is migrated. Because the app falls back to its stored copy, a device that was already set up can appear to work while the login is in fact broken. The \texttt{curl} test in Step 4 shows the true state.
 
-\subsection*{Submit succeeds locally but no per-entry file appears on Koofr}
-Check the queue count in the top-right badge. Open settings $\rightarrow$ \textbf{Retry sync}. Read the error message there --- it surfaces the underlying HTTP status.
+\subsection*{Saving reports ``Network blocked / CORS''}
+The Worker URL in Settings or in the \texttt{connect-src} part of \texttt{.htaccess} is wrong or missing. The browser console names the blocked address.
 
-\subsection*{App appears stuck on an older version after a deploy}
-Symptom: a feature you know was added in a recent deploy is missing on a device that has the PWA installed --- e.g.\ per-entry files written without the CSV header even though that logic is in the deployed \texttt{sync.js}. Cause: the service worker's background update attempt fetched a 401 from \texttt{.htaccess} because the device's basic-auth session had expired. Older versions of \texttt{sw.js} used an \emph{atomic} \texttt{cache.addAll(SHELL)} on install, so a single 401 aborted the entire SW update and silently stranded the device on the previously cached code; the runtime fetch handler was also cache-first, so the stale code kept running indefinitely.
+\subsection*{Saving reports ``Auth failed (401)''}
+The Koofr email or app password is wrong or has been revoked.
 
-The current \texttt{sw.js} hardens both halves: install uses individual \texttt{cache.add} calls under \texttt{Promise.allSettled} so partial failures are tolerated and logged via \texttt{console.warn}, and the fetch handler is network-first with cache fallback. A successful re-authentication via the foreground \texttt{.htaccess} prompt is enough for the next page load to pull fresh code from the server. If you ever see the symptom again on an unpatched device, the unblock is: fully close the PWA, open the site in a normal browser tab, complete the basic-auth prompt, then relaunch the PWA. As a stronger reset, ``Clear site data'' for the origin in browser DevTools nukes the SW and cache entirely (this also wipes \texttt{localStorage}, so sync any pending entries first).
+\subsection*{An entry saved but no file appeared on Koofr}
+It is still queued on the device. Settings $\rightarrow$ \textbf{Retry sync} shows the count and the underlying error.
 
-\subsection*{Service worker not registering on the phone}
-Service workers require HTTPS. If your Hostinger SSL is not yet provisioned, wait a few minutes after first DNS pointing. Verify with \texttt{curl -I https://...} that the site responds 200 over HTTPS, then close and reopen the app.
+\subsection*{\texttt{.htaccess} causes a 500 error}
+A directive is malformed or unsupported. Comment out blocks until the site returns, then fix the offending one.
 
-\subsection*{Phone install option doesn't appear}
-Confirm: HTTPS is working; \texttt{manifest.json} loads with content-type \texttt{application/manifest+json} (check in Chrome DevTools $\rightarrow$ Application $\rightarrow$ Manifest); \texttt{sw.js} registers without errors (DevTools $\rightarrow$ Application $\rightarrow$ Service Workers).
-
-\subsection*{Headers absent from \texttt{curl -I} output}
-Hostinger plan may have restricted \texttt{mod\_headers}. Open a support ticket --- on shared plans this is unusual but possible. As a fallback, the same headers can often be set via hPanel's Domain $\rightarrow$ Security section if exposed.
-
-\subsection*{\texttt{.htaccess} causes 500 Internal Server Error}
-A directive is unsupported. Comment out blocks until you find the offender. Most commonly: \texttt{mod\_headers} not loaded (rare on Hostinger) --- you can wrap the \texttt{Header} lines in \texttt{<IfModule mod\_headers.c>...</IfModule>}.
+\subsection*{No install option on the phone}
+Installation needs HTTPS, a \texttt{manifest.json} served as \texttt{application/manifest+json}, and a registered service worker. The \textbf{Application} tab of the browser's developer tools shows all three.
 
 % ============================================================
-\section{Security summary --- what protects what}
+\section{Security summary}
 % ============================================================
-
-A compact mapping from threat to defence, so you can verify each is in place.
 
 \begin{center}
 \small
 \renewcommand{\arraystretch}{1.35}
-\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{0.42\linewidth} X}
-\textbf{Threat} & \textbf{Defence in this setup} \\ \hline
-Someone discovers the URL and reads the app & HTTP Basic auth (Step 4); unguessable folder name (Step 1) \\
-Network sniffing of credentials in transit & HTTPS enforced (Step 3); HSTS \\
-Malicious script injection into the page & Strict Content Security Policy (Step 3); no inline JS/CSS in app code \\
-Page embedded in an iframe for clickjacking & \texttt{X-Frame-Options: DENY} + CSP \texttt{frame-ancestors 'none'} \\
-Leak of Koofr app password & Independently revocable from Koofr settings; one app password per device (Step 5) \\
-Hostinger account compromise & Hostinger account 2FA (configure in hPanel); separation of credentials \\
-Device loss / theft & OS disk encryption; revoke that device's Koofr app password \\
-Browser malware reading \texttt{localStorage} & Mitigated by CSP (prevents injected script in app); not fully eliminated --- consider passphrase-encryption add-on if at-risk \\
-Koofr account compromise & Koofr account 2FA; app-specific passwords are independently revocable \\
-Loss of unsynced queue & Sync regularly when online; CSV on Koofr is authoritative \\
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{0.40\linewidth} X}
+\textbf{Threat} & \textbf{Defence} \\ \hline
+Someone finds the URL & Site login (Step 4); unguessable folder name (Step 1) \\
+Eavesdropping in transit & HTTPS enforced, with HSTS (Step 3) \\
+Script injected into the page & Content-Security-Policy (Step 3); the app has no inline scripts or styles \\
+Page framed by another site & \texttt{X-Frame-Options} and \texttt{frame-ancestors \sq none\sq} \\
+Koofr app password leaks & Revoke it in Koofr; one per device limits the disruption (Step 5) \\
+Device lost or stolen & Device encryption; revoke its app password; change the site password \\
+Hosting, Cloudflare or Koofr account compromised & Two-factor authentication on each \\
+A write destroys earlier data & One file per entry at a unique path; the app never reads then rewrites \\
 \end{tabularx}
 \end{center}
 
 % ============================================================
-\section*{Appendix --- The \texttt{.htaccess} file (full)}
-% ============================================================
-\addcontentsline{toc}{section}{Appendix --- The .htaccess file (full)}
-
-For convenience, here is the complete recommended \texttt{.htaccess} combining all steps. Replace \texttt{<your-account>} with your Cloudflare account name (or remove the Worker entry if you don't use one), and adjust the \texttt{AuthUserFile} path.
-
-\begin{lstlisting}[language=htaccess]
-# --- Force HTTPS ---
-RewriteEngine On
-RewriteCond %{HTTPS} off
-RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
-
-# --- No directory listings ---
-Options -Indexes
-
-# --- Security headers ---
-<IfModule mod_headers.c>
-  Header always set Strict-Transport-Security "max-age=63072000; includeSubDomains"
-  Header always set X-Content-Type-Options "nosniff"
-  Header always set X-Frame-Options "DENY"
-  Header always set Referrer-Policy "no-referrer"
-  Header always set Permissions-Policy "geolocation=(), microphone=(), camera=(), interest-cohort=()"
-  Header always set Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; connect-src 'self' https://app.koofr.net https://koofr-proxy.<your-account>.workers.dev; worker-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'"
-</IfModule>
-
-# --- MIME types ---
-AddType application/manifest+json .json
-AddType image/svg+xml .svg
-AddType text/javascript .js
-
-# --- HTTP Basic auth ---
-AuthType Basic
-AuthName "Inflammation Tracker"
-AuthUserFile "/home/u12345/private/inflam.htpasswd"
-Require valid-user
-
-# --- Block direct access to the password file (defence in depth) ---
-<FilesMatch "\.htpasswd$">
-  Require all denied
-</FilesMatch>
-\end{lstlisting}
-
-% ============================================================
-\section{Your working setup --- closing reference}
+\section{Quick reference}
 % ============================================================
 
-What a fully working system looks like in your specific case. Use this as a memory aid when you've forgotten the details. Values in \textit{\color{red!70!black}red italics} are unknown to me at the time of writing --- fill them in once and they're recorded for future-you.
-
-\subsection{The pieces}
+Fill in the values in \ph{red} once, as a record of your own setup.
 
 \begin{center}
 \renewcommand{\arraystretch}{1.35}
 \begin{tabularx}{\linewidth}{lX}
-\textbf{Domain} & \texttt{\textit{\color{red!70!black}<your-domain>}} (hosted at Hostinger) \\
-\textbf{App URL} & \texttt{https://\textit{\color{red!70!black}<your-domain>}/\textit{\color{red!70!black}<your-folder-name>}/} \\
-\textbf{HTTP Basic auth} & username \textit{\color{red!70!black}<your username>}, password in your password manager \\
-\textbf{Cloudflare account} & \texttt{\textit{\color{red!70!black}<your-account>}} \\
-\textbf{Worker URL (proxy)} & \texttt{https://koofr-proxy.\textit{\color{red!70!black}<your-account>}.workers.dev} \\
-\textbf{Worker dashboard} & \url{https://dash.cloudflare.com} $\rightarrow$ Workers \& Pages $\rightarrow$ \texttt{koofr-proxy} \\
-\textbf{Koofr account} & login at \url{https://app.koofr.net} \\
-\textbf{Koofr log path} & \texttt{/inflammation/log.csv} (folder \texttt{/inflammation/}, per-entry filename prefix \texttt{log}) \\
-\textbf{Koofr app password label} & \textit{\color{red!70!black}e.g.\ ``inflam-pwa-laptop''} (manage at Koofr $\rightarrow$ Account $\rightarrow$ Preferences $\rightarrow$ Password $\rightarrow$ Application-specific passwords) \\
+\textbf{App URL} & \texttt{https://\ph{<your-domain>}/\ph{<your-folder>}/} \\
+\textbf{Server folder} & \texttt{/home/\ph{<account-id>}/\ph{<path>}/} \\
+\textbf{Site login} & username \ph{<username>}; password in your password manager \\
+\textbf{Password file} & \texttt{/home/\ph{<account-id>}/private/inflam.htpasswd} \\
+\textbf{Worker URL} & \texttt{https://koofr-proxy.\ph{<your-account>}.workers.dev} \\
+\textbf{Koofr log path} & \texttt{/inflammation/log.csv} \\
+\textbf{Koofr app passwords} & one per device, labelled \ph{e.g.\ ``inflam-phone''} \\
 \end{tabularx}
 \end{center}
 
-\subsection{What flows where}
+What happens when you save an entry:
 
 \begin{enumerate}[leftmargin=*,nosep]
-  \item You open \texttt{https://\textit{\color{red!70!black}<your-domain>}/\textit{\color{red!70!black}<your-folder-name>}/} on phone or laptop. Hostinger serves the static files; Apache enforces HTTPS, the security headers, and the HTTP Basic auth challenge.
-  \item Once authenticated, the seven app files load. The service worker (\texttt{sw.js}) intercepts same-origin GETs and applies a network-first strategy with cache fallback: each load fetches fresh code from the server when reachable, falls back to the cached shell offline, and never overwrites the cache with a non-OK response (e.g.\ a 401 from an expired \texttt{.htaccess} session). The app runs entirely client-side.
-  \item \textbf{On-load check:} if Koofr credentials are saved in this browser's \texttt{localStorage} and the device is online, the app issues a Depth-1 PROPFIND on the entries folder, counts filenames matching today's prefix, and shows a non-blocking note (``Heads up: you already saved \dots'') above the entry form if any exist. Submission is not blocked --- duplicates are allowed.
-  \item You fill in the form and tap \textbf{Save entry}. The app generates a UUID (\texttt{entry\_id}) and a local-timezone ISO 8601 \texttt{write\_timestamp}, attaches both to the entry, pushes it to a local queue in \texttt{localStorage}, then PUTs to your Cloudflare Worker at \texttt{koofr-proxy.\textit{\color{red!70!black}<your-account>}.workers.dev}.
-  \item The Worker forwards the request to \texttt{app.koofr.net/dav/Koofr/inflammation/<prefix>\_\_<date>\_\_<ms>.csv} with your Basic auth (email + Koofr app password) and adds CORS headers on the reply. The PUT carries an \texttt{If-None-Match: *} header so a retry that lands on an already-existing path is a no-op rather than an overwrite.
-  \item Koofr writes the per-entry CSV file. The Worker passes the response back; the app removes the entry from the queue.
+  \item The app gives the entry an ID and a timestamp and adds it to a queue stored on the device.
+  \item It sends the entry to your Worker as a request to create one new file, marked so that it can only create a file, never replace one (\texttt{If-None-Match: *}).
+  \item The Worker forwards the request to Koofr with your Koofr credentials. Koofr writes the file.
+  \item On success the entry leaves the queue. On failure it stays queued and is retried when the device is next online.
 \end{enumerate}
 
-\subsection{Where each piece of state lives}
-
-\begin{center}
-\small
-\renewcommand{\arraystretch}{1.3}
-\begin{tabularx}{\linewidth}{lX}
-App source (HTML/CSS/JS) & Hostinger \texttt{public\_html/\textit{\color{red!70!black}<your-folder-name>}/} \\
-\texttt{.htaccess} & Same folder. Contains HTTPS redirect, security headers, CSP (which must list the Worker URL), HTTP Basic auth directives. \\
-\texttt{.htpasswd} & Outside \texttt{public\_html} (e.g.\ \texttt{/home/uXXXXX/private/inflam.htpasswd}) or set up via hPanel's Password Protect feature. \\
-Worker code & Cloudflare dashboard $\rightarrow$ \texttt{koofr-proxy} $\rightarrow$ Edit code. Critical line: \texttt{ALLOWED\_ORIGIN = "https://\textit{\color{red!70!black}<your-domain>}"}. \\
-Settings (per device) & \texttt{localStorage["settings"]} in each browser. Contains your Koofr email, app password, log path \texttt{/inflammation/log.csv} (used as a template for per-entry filenames), and proxy URL \texttt{https://koofr-proxy.\textit{\color{red!70!black}<your-account>}.workers.dev}. \\
-Unsynced queue (per device) & \texttt{localStorage["queue"]}. \\
-Cached app shell (per device) & Service worker cache \texttt{inflam-shell-vN}. \\
-\textbf{The data} & The per-entry CSV files in \texttt{/inflammation/} on Koofr, named \texttt{log\_\_<date>\_\_<write-ms>.csv}. This folder is the only authoritative store --- everything else can be rebuilt from the source files. \\
-\end{tabularx}
-\end{center}
-
-\subsection{Physical disk location of your credentials}
-
-The Koofr email + app password (and the offline queue) are written to the browser's \texttt{localStorage} under the JSON key \texttt{"settings"}. They never leave your devices except as Basic-auth headers sent to your Cloudflare Worker. The on-disk file format and location vary by browser:
-
-\subsubsection*{On macOS}
-
-\begingroup
-\renewcommand{\arraystretch}{1.35}
-\noindent\begin{tabularx}{\linewidth}{@{}>{\bfseries}l X@{}}
-\hline
-Browser & Path on disk (and notes) \\ \hline
-
-\textbf{Firefox} &
-\path{~/Library/Application Support/Firefox/Profiles/<id>.default-release/storage/default/https+++<your-domain>/ls/data.sqlite} \newline
-\emph{SQLite database. Find your profile id by opening} \texttt{about:profiles} \emph{in Firefox. Inspect via the Storage Inspector: right-click the page} $\rightarrow$ \emph{Inspect} $\rightarrow$ \emph{Storage tab} $\rightarrow$ \emph{Local Storage.} \\
-
-Chrome &
-\path{~/Library/Application Support/Google/Chrome/Default/Local Storage/leveldb/} \newline
-\emph{Binary leveldb store. Replace} \texttt{Default} \emph{with the profile directory name shown at} \texttt{chrome://version} \emph{if you use multiple profiles.} \\
-
-Edge &
-\path{~/Library/Application Support/Microsoft Edge/Default/Local Storage/leveldb/} \newline
-\emph{Same engine and format as Chrome.} \\
-
-Safari &
-\path{~/Library/Containers/com.apple.Safari/Data/Library/WebKit/WebsiteData/LocalStorage/} \newline
-\emph{One SQLite file per origin. Web Inspector reads it via} \emph{Develop} $\rightarrow$ \emph{Show Web Inspector} $\rightarrow$ \emph{Storage.} \\
-
-Brave &
-\path{~/Library/Application Support/BraveSoftware/Brave-Browser/Default/Local Storage/leveldb/} \newline
-\emph{Chromium-based, identical layout to Chrome.} \\
-\hline
-\end{tabularx}
-\endgroup
-
-\subsubsection*{On Android}
-
-\begingroup
-\renewcommand{\arraystretch}{1.35}
-\noindent\begin{tabularx}{\linewidth}{@{}>{\bfseries}l X@{}}
-\hline
-Browser & Path on disk (and notes) \\ \hline
-
-\textbf{Chrome} \emph{(also the home-screen PWA)} &
-\path{/data/data/com.android.chrome/app_chrome/Default/Local Storage/leveldb/} \newline
-\emph{Inside Chrome's private app sandbox. Other apps cannot read it; the file manager will not show it unless the device is rooted. An installed PWA shares this store --- it does not get its own.} \\
-
-Edge &
-\path{/data/data/com.microsoft.emmx/app_chrome/Default/Local Storage/leveldb/} \newline
-\emph{Same Chromium pattern.} \\
-
-Samsung Internet &
-\path{/data/data/com.sec.android.app.sbrowser/app_sbrowser/Default/Local Storage/leveldb/} \newline
-\emph{Chromium-based.} \\
-
-Firefox for Android &
-\path{/data/data/org.mozilla.firefox/files/mozilla/<profile>/storage/default/<origin>/ls/data.sqlite} \newline
-\emph{SQLite, mirroring desktop Firefox.} \\
-\hline
-\end{tabularx}
-\endgroup
-
-\notebox{On Android, all paths above are inside per-app private storage. You cannot reach them with a normal file manager. Use remote DevTools (below) to inspect.}
-
-\subsubsection*{On an iPhone or iPad --- iOS / iPadOS}
-
-\begingroup
-\renewcommand{\arraystretch}{1.35}
-\noindent\begin{tabularx}{\linewidth}{@{}>{\bfseries}l X@{}}
-\hline
-Browser & Path on disk (and notes) \\ \hline
-
-Safari &
-\path{/var/mobile/Containers/Data/Application/<UUID>/Library/WebKit/WebsiteData/LocalStorage/} \newline
-\emph{SQLite per origin. Path is not user-accessible without jailbreaking. To clear: Settings} $\rightarrow$ \emph{Safari} $\rightarrow$ \emph{Advanced} $\rightarrow$ \emph{Website Data} $\rightarrow$ \emph{find the site.} \\
-
-Chrome / Edge / Firefox / any other iOS browser &
-Same WebKit storage subsystem inside each app's own container. \newline
-\emph{Apple requires every browser on iOS to use WebKit; storage mechanics are identical but each app's container is isolated, so credentials entered in Chrome on iOS are not visible to Safari on the same phone.} \\
-
-Installed PWA (``Add to Home Screen'') &
-Each home-screen webapp gets a separate WebKit container. \newline
-\emph{Since iOS 17, this storage is increasingly isolated from regular Safari. Treat the PWA and Safari as two different stores: credentials entered in one will not appear in the other.} \\
-\hline
-\end{tabularx}
-\endgroup
-
-\subsubsection*{Inspecting or clearing the stored values}
-
-The on-disk files are binary or SQLite --- do not try to grep them directly. Use the browser's developer tools instead:
-
-\begin{itemize}[leftmargin=*,nosep]
-  \item \textbf{Mac, Firefox:} right-click the page $\rightarrow$ \textbf{Inspect} $\rightarrow$ \textbf{Storage} tab $\rightarrow$ \textbf{Local Storage} $\rightarrow$ your origin $\rightarrow$ the \texttt{settings} key shows the decoded JSON.
-  \item \textbf{Mac, Chrome / Edge / Brave:} F12 $\rightarrow$ \textbf{Application} tab $\rightarrow$ \textbf{Local Storage} $\rightarrow$ your origin.
-  \item \textbf{Mac, Safari:} enable \emph{Develop} menu in Preferences $\rightarrow$ Advanced $\rightarrow$ ``Show Develop menu'', then \textbf{Develop} $\rightarrow$ \textbf{Show Web Inspector} $\rightarrow$ \textbf{Storage}.
-  \item \textbf{Android phone:} enable USB debugging in Android Developer Options, connect the phone to your Mac, open \url{chrome://inspect/#devices} in desktop Chrome, find the app under the phone's entry, click \textbf{inspect}. DevTools then opens for the remote page.
-  \item \textbf{iPhone / iPad:} enable Web Inspector in iOS Settings $\rightarrow$ Safari $\rightarrow$ Advanced; connect the device to your Mac by Lightning/USB-C cable; on the Mac open Safari $\rightarrow$ Develop menu $\rightarrow$ select your iPhone $\rightarrow$ the page.
-  \item \textbf{To wipe credentials on any device:} either edit the Settings tab in the app and clear the fields, or use the browser's ``Clear site data'' for the origin. Both erase the offline queue too, so sync anything pending first.
-\end{itemize}
-
-\notebox{The values on disk are not encrypted by the browser; they are protected by OS-level mechanisms only (your macOS user permissions and FileVault, Android's app sandbox and device encryption, iOS's app sandbox). Anyone with an unlocked, signed-in session on the device can read them via the steps above. This is why the manual recommends one Koofr app password per device --- losing a device only forces revocation of that single credential.}
-
-\subsection{How to deploy a change}
-
-\begin{enumerate}[leftmargin=*,nosep]
-  \item Edit the relevant file(s) locally.
-  \item Upload the changed files to Hostinger (File Manager or SFTP), preserving the folder structure.
-  \item If you changed the CSP or the Worker URL, update \texttt{.htaccess} accordingly and re-upload.
-  \item If you added or removed files in the \texttt{SHELL} array in \texttt{sw.js}, bump \texttt{CACHE\_VERSION} so the new shell layout takes effect cleanly. For routine code changes (editing \texttt{app.js}, \texttt{sync.js}, \texttt{style.css}, \texttt{index.html}) the network-first fetch handler picks up the new file on the next page load, so no bump is required.
-  \item Hard-reload the app on your laptop (Cmd-Shift-R) and confirm. On your phone, fully close the PWA and reopen it. The new code should be live; if it is not, see the \emph{App appears stuck on an older version after a deploy} entry under Troubleshooting.
-\end{enumerate}
-
-\subsection{Sanity-check routines}
-
-If something stops working, run through this in order:
-
-\begin{enumerate}[leftmargin=*,nosep]
-  \item Does \texttt{https://\textit{\color{red!70!black}<your-domain>}/\textit{\color{red!70!black}<your-folder-name>}/} load and prompt for HTTP Basic auth? If not, check Hostinger SSL status and the \texttt{.htaccess}.
-  \item Settings tab $\rightarrow$ \textbf{Test connection}. Failure messages map as follows:
-    \begin{itemize}[leftmargin=*,nosep]
-      \item ``Auth failed (401)'' --- Koofr email or app password wrong. Regenerate at Koofr if in doubt.
-      \item ``Network blocked / CORS'' --- The Worker URL in Settings is wrong, the Worker is down, or the CSP in \texttt{.htaccess} doesn't include the Worker URL. Open browser DevTools $\rightarrow$ Console for the exact CSP violation.
-    \end{itemize}
-  \item Browser DevTools $\rightarrow$ Network: every successful PUT to the Worker should return 201 (created), since each save writes a new per-entry file. A 412 (Precondition Failed) coming back is not an error --- it means a retry hit a file that an earlier attempt had already written, which the app treats as success.
-  \item Worker still alive? Cloudflare dashboard $\rightarrow$ Workers \& Pages $\rightarrow$ \texttt{koofr-proxy}. The Worker is free-tier and effectively never expires, but if you ever delete it accidentally, re-create from the code template in Step 7.
-\end{enumerate}
-
-\subsection{Backup}
-
-The per-entry CSV files in \texttt{/inflammation/} on Koofr are the only place that contains your data. Install the Koofr desktop client (from \url{https://koofr.eu}) on your Mac, point it at \texttt{/inflammation/}, and let it mirror to a local folder included in Time Machine. Then a Koofr outage, an accidental delete, and a laptop loss all need to happen together for the data to be unrecoverable.
-
-\subsection{If you ever need to rebuild from scratch}
-
-You'd need: the seven app files, this manual, the Cloudflare Worker code (Step 7), and these credentials --- Hostinger login, Cloudflare login, Koofr login, and the Basic auth password. With those, the whole system can be reconstructed end-to-end in about an hour.
-
-\vspace{1.5em}
-\hrule
-\vspace{6pt}
-\small\color{gray}
-End of manual. Iterate as your setup evolves --- the security baseline above is the starting point, not the ceiling.
+On opening, the app also asks Koofr for the folder listing and tells you if an entry for today already exists. That is the only time it reads from Koofr.
 
 \end{document}

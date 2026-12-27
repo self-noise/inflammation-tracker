@@ -1,0 +1,49 @@
+# .htaccess template for the Inflammation Tracker folder.
+#
+# Copy this file to your app folder on the server, named ".htaccess", then
+# replace the two placeholders marked CHANGE:
+#   1. <your-account>   in the Content-Security-Policy line (your Worker URL)
+#   2. /home/u12345/... in AuthUserFile (absolute path to your password file)
+#
+# IMPORTANT: every quote in this file must be a plain ASCII quote (' or ").
+# Curly quotes make browsers silently ignore the whole
+# Content-Security-Policy line. Copy this file itself rather than text
+# from a PDF or word processor.
+
+# ---- Force HTTPS ----
+RewriteEngine On
+RewriteCond %{HTTPS} off
+RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
+
+# ---- No directory listing ----
+Options -Indexes
+
+# ---- Security headers ----
+Header always set Strict-Transport-Security "max-age=63072000; includeSubDomains"
+Header always set X-Content-Type-Options "nosniff"
+Header always set X-Frame-Options "DENY"
+Header always set Referrer-Policy "no-referrer"
+Header always set Permissions-Policy "geolocation=(), microphone=(), camera=()"
+# CHANGE: put your own Worker URL in connect-src.
+Header always set Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; connect-src 'self' https://app.koofr.net https://koofr-proxy.<your-account>.workers.dev; worker-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'"
+
+# ---- Caching ----
+# "no-cache" means "check with the server before using a stored copy", so
+# devices pick up new app code after a deploy instead of running old code.
+<FilesMatch "\.(html|js|css|json|svg)$">
+  Header set Cache-Control "no-cache, must-revalidate"
+</FilesMatch>
+
+# ---- MIME types ----
+AddType application/manifest+json .json
+AddType image/svg+xml .svg
+AddType text/javascript .js
+
+# ---- Login (HTTP Basic auth) ----
+# CHANGE: absolute path to your password file, kept outside the web folder.
+# The path contains your hosting account ID; if the host ever migrates your
+# account and the ID changes, update this line or nobody can log in.
+AuthType Basic
+AuthName "Restricted Access"
+AuthUserFile /home/u12345/private/inflam.htpasswd
+Require valid-user

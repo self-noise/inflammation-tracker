@@ -106,6 +106,8 @@ inflammation-tracker/
 │   └── icon.svg
 ├── worker/
 │   └── worker.js        ← CORS proxy to deploy on Cloudflare Workers
+├── hosting/
+│   └── htaccess.example ← server config template (copy to .htaccess)
 └── manual/
     ├── manual.tex       ← full setup & security manual (LaTeX source)
     └── manual.pdf       ← the rendered manual (read this to deploy)
@@ -114,9 +116,14 @@ inflammation-tracker/
 ## Quick start
 
 **Read `manual/manual.pdf`.** It walks through the full deployment end to end:
-choosing a folder, uploading files, applying security headers via `.htaccess`,
-locking the URL with HTTP Basic auth, creating a Koofr app password, deploying
-the Cloudflare Worker, and installing the app on a phone.
+choosing a folder, uploading files, adding the `.htaccess` (security headers,
+caching, login), creating the site login, creating a Koofr app password,
+deploying the Cloudflare Worker, configuring the app, and installing it on a
+phone.
+
+Copy `hosting/htaccess.example` for the server config rather than pasting
+text from the PDF: the file must contain only plain ASCII quotes, or browsers
+silently ignore its Content-Security-Policy line.
 
 The manual uses Hostinger as a worked example because it has cheap shared
 hosting, hPanel-driven HTTP Basic auth, and `.htaccess` support. Only Steps
@@ -187,7 +194,8 @@ Most things are deliberately easy to change without restructuring the app.
 - **The URL is gated by HTTP Basic auth.** This is the real lock — an
   unguessable folder name is just a second layer.
 - **Strong CSP, HSTS, frame-protection, and other security headers**
-  are applied by the `.htaccess` shown in the manual. Keep them on.
+  are applied by the `.htaccess` built from `hosting/htaccess.example`.
+  Keep them on.
 
 ## Contributing
 
