@@ -17,7 +17,9 @@
  * stale state or when SHELL changes.
  */
 
-const CACHE_VERSION = "v12";
+// Keep in step with APP_VERSION in app.js (bump both together); the
+// Settings view displays the two side by side.
+const CACHE_VERSION = "v13";
 const CACHE_NAME = "inflam-shell-" + CACHE_VERSION;
 
 const SHELL = [
@@ -40,7 +42,10 @@ self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE_NAME);
     const results = await Promise.allSettled(
-      SHELL.map((url) => cache.add(url))
+      // Explicit Request with cache: "no-store" so the precache is filled
+      // from the server, not from a stale copy in the browser's HTTP cache
+      // (see the matching note in the fetch handler below).
+      SHELL.map((url) => cache.add(new Request(url, { cache: "no-store" })))
     );
     const failed = results
       .map((r, i) => ({ r, url: SHELL[i] }))
@@ -80,7 +85,14 @@ self.addEventListener("fetch", (event) => {
 
   event.respondWith((async () => {
     try {
-      const res = await fetch(req);
+      // cache: "no-store" bypasses the browser's HTTP cache, which sits
+      // *below* the service worker. Without it, a bare fetch(req) may be
+      // answered from the HTTP cache without touching the network at all
+      // (whenever the server's Cache-Control / Expires headers, or the
+      // browser's heuristic freshness, say the stored copy is still fresh),
+      // so "network-first" silently becomes "HTTP-cache-first" and the
+      // device keeps running old code after a deploy.
+      const res = await fetch(req, { cache: "no-store" });
       // Refresh the cache only on OK (2xx) responses. A 401 from expired
       // basic-auth, or a 5xx from a flaky server, must not replace the
       // previously cached copy — that would lock the user out of working

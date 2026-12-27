@@ -31,6 +31,16 @@ const LOCATIONS = [
   "Right knee",
 ];
 
+// Version of the page code (this file, index.html, sync.js, style.css).
+// Shown on the Settings view so a device can be checked for stale code.
+// Keep in step with CACHE_VERSION in sw.js: bump both together. If the
+// Settings view ever shows two different numbers, the page code and the
+// service worker came from different deploys, i.e. something is stale.
+const APP_VERSION = "v13";
+
+// Must match the cache-name prefix used in sw.js (CACHE_NAME).
+const SW_CACHE_PREFIX = "inflam-shell-";
+
 const DEFAULT_SETTINGS = {
   email: "",
   password: "",
@@ -332,6 +342,28 @@ function populateSettings() {
   els.sPassword.value = s.password;
   els.sPath.value = s.path;
   els.sProxy.value = s.proxy;
+  showVersion();
+}
+
+// Write "App code vNN · service worker vNN" under the Settings form.
+// The service worker's version is read from the name of the cache it
+// maintains, so it reports the worker that is actually active on this
+// device rather than what the page code expects it to be.
+async function showVersion() {
+  const line = document.getElementById("version-line");
+  if (!line) return;
+  let swVersion = "none";
+  try {
+    if ("caches" in window) {
+      const names = (await caches.keys())
+        .filter((name) => name.startsWith(SW_CACHE_PREFIX))
+        .map((name) => name.slice(SW_CACHE_PREFIX.length));
+      if (names.length) swVersion = names.join(", ");
+    }
+  } catch {
+    swVersion = "unknown";
+  }
+  line.textContent = "App code " + APP_VERSION + " \u00b7 service worker " + swVersion;
 }
 
 function readSettingsForm() {
@@ -476,7 +508,10 @@ function init() {
 
   // Register service worker for offline shell.
   if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("sw.js").catch((err) => {
+    // updateViaCache: "none" makes the browser bypass its HTTP cache when
+    // checking for a new sw.js (and anything it imports), so a new service
+    // worker is always discovered on the next launch.
+    navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).catch((err) => {
       console.warn("Service worker registration failed:", err);
     });
   }

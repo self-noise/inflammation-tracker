@@ -422,3 +422,9 @@ button.secondary:active { background: var(--surface-2); }
 @media (min-width: 600px) {
   .loc-grid { grid-template-columns: repeat(2, 1fr); }
 }
+
+/* Version read-out at the foot of the Settings view. */
+.version-line {
+  margin-top: 1.25rem;
+  text-align: center;
+}

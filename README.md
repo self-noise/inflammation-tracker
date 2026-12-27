@@ -161,8 +161,12 @@ Most things are deliberately easy to change without restructuring the app.
   legacy single-file logs can live alongside the new per-entry files
   in the same directory without interference.
 - **Cache version.** `CACHE_VERSION` in `app/sw.js` controls the offline
-  shell cache. Bump it on every visible deploy so installed devices
-  pick up the new files instead of serving the cached old ones.
+  shell cache, and `APP_VERSION` in `app/app.js` labels the page code.
+  Bump both together on every visible deploy. The Settings view shows
+  them side by side (`App code vNN · service worker vNN`), so you can
+  confirm on any device that it is running the code you just deployed;
+  two different numbers mean something is stale. After a deploy, fully
+  close and reopen the app (twice, the first time) to pick it up.
 
 ## Privacy and security
 
